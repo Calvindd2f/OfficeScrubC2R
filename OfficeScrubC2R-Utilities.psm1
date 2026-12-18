@@ -27,7 +27,9 @@ $script:REG_ARP = "SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\"
 # Global state
 $script:ErrorCode = 0
 $script:RebootRequired = $false
-$script:IsElevated = $false
+#$script:IsElevated = $false'
+$script:IsElevated = [bool]([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+$public:IsElevated = [bool]([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 $script:Is64Bit = $false
 $script:OSInfo = ""
 $script:LogStream = $null
