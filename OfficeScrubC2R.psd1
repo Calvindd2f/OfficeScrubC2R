@@ -1,6 +1,6 @@
 @{
     RootModule           = 'OfficeScrubC2R.psm1'
-    ModuleVersion        = '3.0.0'
+    ModuleVersion        = '3.0.1'
     CompatiblePSEditions = @('Desktop', 'Core')
     GUID                 = 'f8e7c4d1-5a3b-4e2d-9c8f-1b6a4d7e9c3a'
     Author               = 'Calvin'
@@ -64,15 +64,14 @@ Hardened v3 binary Office Click-to-Run cleanup module. The module exposes binary
             ProjectUri               = 'https://github.com/Calvindd2f/OfficeScrubC2R'
             IconUri                  = ''
             ReleaseNotes             = @'
-# Release Notes v3.0.0
+# Release Notes v3.0.1
 
-## Hardened Binary Cleanup Baseline
-- Exposes the supported public contract as binary cmdlets: Get-InstalledOfficeProducts, Test-OfficeC2RState, and Invoke-OfficeScrubC2R.
-- Adds structured detection, preflight, scrub-plan, and operation-result output.
-- Runs guarded destructive cleanup from elevated sessions while preserving -PlanOnly and -WhatIf planning behavior.
-- Adds local Teams and Copilot companion app cleanup with -KeepTeams and -KeepCopilot preservation switches.
-- Accepts legacy -Quiet, -Force, and -RemoveAll switches for v2 invocation compatibility.
-- Treats compiled binaries as build/release artifacts instead of source files.
+- Fix #8 regarding a fucked priv check,
+- Added 4 feats for QOL
+- Added code signing the assemblies during build
+v3.0.1 published to PSGallery
+
+Happy Xmas Goys
 '@
             RequireLicenseAcceptance = $false
             ExternalModuleDependencies = @()
