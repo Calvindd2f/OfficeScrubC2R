@@ -1,0 +1,63 @@
+---
+on:
+  push:
+jobs:
+  test:
+    name: Test the github action
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+    - uses: kevinfjiang/coverage-badge@v1
+      with:
+        coverage: 100
+        color: 100
+        repo_token: ${{ github.token }}
+        ref: ${{ github.head_ref }}
+    - name: Visitor Badge
+      uses: wow-actions/visitor-badge@v1.1.0
+      with:
+        GITHUB_TOKEN: ${{ github.token }}
+    - name: LOC Badge
+      uses: DeathSy/GHA-LoC-Badge@1.0.3
+      with:
+        directory: ./
+        badge: ./badge.svg
+    - name: Credly Badges
+      uses: mikejoh/credly-badges@0.4.1
+      with:
+        CREDLY_USERNAME: ${{ github.actor }}
+    - name: Add Badges
+      uses: rocktimsaikia/badge-it@master
+      with:
+        GITHUB_TOKEN: ${{ github.token }}
+        badges: 'gh_license, gh_version, gh_stars'
+        badge-style: 'flat-square'
+    - name: Traffic Badge
+      uses: albertoarena/github-traffic-badge@v1.1.2
+      with:
+        metric: # optional, default is views
+        # Named color (blue, green, brightgreen, yellow, orange, red, grey, lightgrey, blueviolet) or a 6-character hex (no leading #)
+        color: # optional, default is blue
+        # Left-side text of the badge
+        label: # optional, default is Repo views
+        # Font size in pixels, clamped to the range 8-24
+        font-size: # optional, default is 11
+        # Badge style: flat | flat-square | plastic | for-the-badge
+        style: # optional, default is flat
+        # Abbreviate large numbers (e.g. 12345 -> 12.3K). true or false.
+        abbreviated: # optional, default is false
+        # Render the label in lowercase (matches the style of most shields.io badges). true or false. Has no effect with the for-the-badge style, which is inherently uppercase.
+        lowercase: # optional, default is false
+        # Non-negative integer added to the displayed total (useful when migrating from another counter)
+        base: # optional, default is 0
+        # Filename of the rendered SVG, committed to the data branch
+        output: # optional, default is badge.svg
+        # Personal Access Token used to call the Traffic API. REQUIRED — the default GITHUB_TOKEN cannot read traffic endpoints (you will get a 403). Use a classic PAT with the "repo" scope, or a fine-grained PAT with "Administration: read" on the target repository, stored as a repository secret.
+        token: 
+        # Optional comma/space separated owner/repo list. Multi-repo aggregation is not yet implemented; defaults to the current repository.
+        repos: # optional, default is 
+        # Dedicated branch that stores totals.json and the rendered badge
+        branch: # optional, default is traffic-data
+        # Commit message used when the badge or totals change
+        commit-message: # optional, default is chore: update traffic badge
