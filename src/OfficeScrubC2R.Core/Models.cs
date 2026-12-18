@@ -1,6 +1,8 @@
 using System;
+using System.Environment;
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.Security.Principal;
 using Microsoft.Win32;
 
 namespace OfficeScrubC2R
@@ -100,9 +102,11 @@ namespace OfficeScrubC2R
 
     public sealed class OfficeC2RState
     {
-        public bool IsElevated { get; set; }
-        public bool IsSystem { get; set; }
-        public bool Is64BitOperatingSystem { get; set; }
+        public bool IsElevated { get; set; } = new WindowsPrincipal(WindowsIdentity.GetCurrent())
+        .IsInRole(WindowsBuiltInRole.Administrator);
+        public bool IsSystem { get; set; } = new WindowsPrincipal(WindowsIdentity.GetCurrent())
+        .IsSystem
+        public bool Is64BitOperatingSystem { get; set; } = new Environment.Is64BitOperatingSystem
         public List<OfficeProductInfo> InstalledProducts { get; } = new List<OfficeProductInfo>();
         public List<string> RunningOfficeProcesses { get; } = new List<string>();
         public List<string> ClickToRunServices { get; } = new List<string>();
@@ -129,9 +133,9 @@ namespace OfficeScrubC2R
     public sealed class ScrubExecutionRequest
     {
         public OfficeC2RState State { get; set; } = new OfficeC2RState();
-        public bool KeepLicense { get; set; }
-        public bool KeepTeams { get; set; }
-        public bool KeepCopilot { get; set; }
+        public bool KeepLicense { get; set; } = false;
+        public bool KeepTeams { get; set; } = false;
+        public bool KeepCopilot { get; set; } = false;
         public bool SkipBuiltInTargets { get; set; }
         public bool SkipCompanionAppTargets { get; set; }
         public bool SkipCompanionProfileTargets { get; set; }
