@@ -1,5 +1,4 @@
 using System;
-using System.Environment;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Security.Principal;
@@ -102,11 +101,9 @@ namespace OfficeScrubC2R
 
     public sealed class OfficeC2RState
     {
-        public bool IsElevated { get; set; } = new WindowsPrincipal(WindowsIdentity.GetCurrent())
-        .IsInRole(WindowsBuiltInRole.Administrator);
-        public bool IsSystem { get; set; } = new WindowsPrincipal(WindowsIdentity.GetCurrent())
-        .IsSystem
-        public bool Is64BitOperatingSystem { get; set; } = new Environment.Is64BitOperatingSystem
+        public bool IsElevated { get; set; } = GetCurrentIsElevated();
+        public bool IsSystem { get; set; } = GetCurrentIsSystem();
+        public bool Is64BitOperatingSystem { get; set; } = Environment.Is64BitOperatingSystem;
         public List<OfficeProductInfo> InstalledProducts { get; } = new List<OfficeProductInfo>();
         public List<string> RunningOfficeProcesses { get; } = new List<string>();
         public List<string> ClickToRunServices { get; } = new List<string>();
@@ -114,6 +111,22 @@ namespace OfficeScrubC2R
         public List<string> PendingRebootDeletes { get; } = new List<string>();
         public List<OperationResult> PreflightResults { get; } = new List<OperationResult>();
         public List<OperationResult> Issues { get; } = new List<OperationResult>();
+
+        private static bool GetCurrentIsElevated()
+        {
+            using (var identity = WindowsIdentity.GetCurrent())
+            {
+                return new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator);
+            }
+        }
+
+        private static bool GetCurrentIsSystem()
+        {
+            using (var identity = WindowsIdentity.GetCurrent())
+            {
+                return identity.IsSystem;
+            }
+        }
     }
 
     public sealed class ScrubPlan
