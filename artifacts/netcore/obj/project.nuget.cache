@@ -1,0 +1,14 @@
+{
+  "version": 2,
+  "dgSpecHash": "kWX0SjEk/Sc=",
+  "success": true,
+  "projectFilePath": "C:\\Users\\calvi\\Source\\OfficeScrubC2R\\artifacts\\netcore\\OfficeScrubNative.Core.csproj",
+  "expectedPackageFiles": [
+    "C:\\Users\\calvi\\.nuget\\packages\\system.codedom\\7.0.0\\system.codedom.7.0.0.nupkg.sha512",
+    "C:\\Users\\calvi\\.nuget\\packages\\system.management\\7.0.0\\system.management.7.0.0.nupkg.sha512",
+    "C:\\Users\\calvi\\.nuget\\packages\\microsoft.netcore.app.ref\\7.0.20\\microsoft.netcore.app.ref.7.0.20.nupkg.sha512",
+    "C:\\Users\\calvi\\.nuget\\packages\\microsoft.windowsdesktop.app.ref\\7.0.20\\microsoft.windowsdesktop.app.ref.7.0.20.nupkg.sha512",
+    "C:\\Users\\calvi\\.nuget\\packages\\microsoft.aspnetcore.app.ref\\7.0.20\\microsoft.aspnetcore.app.ref.7.0.20.nupkg.sha512"
+  ],
+  "logs": []
+}
