@@ -295,6 +295,246 @@ public sealed class CoreBehaviorTests
         Assert.Contains(new string('e', 100), result.Output);
     }
 
+    [Fact]
+    public void LicensingCleaner_RunsCleanOsppAndDeletesMultiProfileLicenseCaches()
+    {
+        var tempRoot = Path.Combine(Path.GetTempPath(), "OfficeScrubC2R.Tests", Guid.NewGuid().ToString("N"));
+        var profileA = Path.Combine(tempRoot, "UserA");
+        var profileB = Path.Combine(tempRoot, "UserB");
+        var licA = Path.Combine(profileA, "AppData", "Local", "Microsoft", "Office", "Licenses");
+        var licB = Path.Combine(profileB, "AppData", "Local", "Microsoft", "Office", "16.0", "Licensing");
+        Directory.CreateDirectory(licA);
+        Directory.CreateDirectory(licB);
+        File.WriteAllText(Path.Combine(licA, "token.bin"), "test");
+        File.WriteAllText(Path.Combine(licB, "token.bin"), "test");
+
+        try
+        {
+            var runner = new RecordingCommandRunner();
+            var deleted = new List<string>();
+            var cleaner = new LicensingCleaner(runner, (path, step, action) =>
+            {
+                if (Directory.Exists(path))
+                {
+                    Directory.Delete(path, recursive: true);
+                    deleted.Add(path);
+                    return OperationResult.Completed(step, action, "Directory", path, "Deleted");
+                }
+
+                return OperationResult.Skipped(step, action, "Directory", path, "Not present");
+            });
+
+            var results = cleaner.CleanAll(new[] { profileA, profileB }).ToList();
+
+            Assert.Contains(results, item =>
+                item.Step == "Licensing" &&
+                item.Action == "CleanOSPP" &&
+                item.Status == OperationStatus.Completed);
+            Assert.Contains(runner.PowerShellScripts, script =>
+                script.Contains("SoftwareLicensingProduct") &&
+                script.Contains(LicensingCleaner.OfficeApplicationId) &&
+                script.Contains("UninstallProductKey"));
+            Assert.False(Directory.Exists(licA));
+            Assert.False(Directory.Exists(licB));
+            Assert.Contains(licA, deleted);
+            Assert.Contains(licB, deleted);
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot))
+            {
+                Directory.Delete(tempRoot, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
+    public void TypeLibCleaner_NormalizesResourceIndexedFilePaths()
+    {
+        Assert.Equal(
+            @"C:\Program Files\Microsoft Office\root\Office16\EXCEL.EXE",
+            TypeLibCleaner.NormalizeTypeLibFilePath(@"""C:\Program Files\Microsoft Office\root\Office16\EXCEL.EXE\1"""));
+        Assert.Equal(
+            @"C:\Program Files\Common Files\Microsoft Shared\OFFICE16\MSO.DLL",
+            TypeLibCleaner.NormalizeTypeLibFilePath(@"C:\Program Files\Common Files\Microsoft Shared\OFFICE16\MSO.DLL,2"));
+    }
+
+    [Fact]
+    public void TypeLibCleaner_RemovesDanglingVersionsAndPreservesExistingTargets()
+    {
+        var testRoot = @"Software\OfficeScrubC2R\Tests\TypeLib_" + Guid.NewGuid().ToString("N");
+        var danglingGuid = "{11111111-1111-1111-1111-111111111111}";
+        var liveGuid = "{22222222-2222-2222-2222-222222222222}";
+        var existingFile = Path.Combine(Path.GetTempPath(), "OfficeScrubC2R_" + Guid.NewGuid().ToString("N") + ".tlb");
+        File.WriteAllText(existingFile, "live");
+
+        try
+        {
+            using (var k1 = Registry.CurrentUser.CreateSubKey(testRoot + @"\" + danglingGuid + @"\1.0\0\Win64"))
+            {
+                k1!.SetValue(string.Empty, @"C:\NonExistent\Office16\EXCEL.EXE\1");
+            }
+
+            using (var k2 = Registry.CurrentUser.CreateSubKey(testRoot + @"\" + liveGuid + @"\2.0\0\Win64"))
+            {
+                k2!.SetValue(string.Empty, existingFile);
+            }
+
+            var results = new TypeLibCleaner()
+                .Clean(
+                    is64BitOperatingSystem: false,
+                    hive: RegistryHive.CurrentUser,
+                    typeLibRootPath: testRoot,
+                    typeLibGuids: new[] { danglingGuid, liveGuid })
+                .ToList();
+
+            using (var danglingRemaining = Registry.CurrentUser.OpenSubKey(testRoot + @"\" + danglingGuid))
+            {
+                Assert.Null(danglingRemaining);
+            }
+
+            using (var liveRemaining = Registry.CurrentUser.OpenSubKey(testRoot + @"\" + liveGuid + @"\2.0"))
+            {
+                Assert.NotNull(liveRemaining);
+            }
+
+            Assert.Contains(results, item =>
+                item.Step == "TypeLib" &&
+                item.Action == "DeleteTypeLib" &&
+                item.Status == OperationStatus.Completed);
+            Assert.Contains(results, item =>
+                item.Step == "TypeLib" &&
+                item.Action == "DeleteTypeLibVersion" &&
+                item.Status == OperationStatus.Skipped);
+        }
+        finally
+        {
+            Registry.CurrentUser.DeleteSubKeyTree(testRoot, throwOnMissingSubKey: false);
+            if (File.Exists(existingFile))
+            {
+                File.Delete(existingFile);
+            }
+        }
+    }
+
+    [Fact]
+    public void ShortcutCleaner_UnpinsAndDeletesOfficeShortcutsWhileKeepingNonOfficeShortcuts()
+    {
+        var tempRoot = Path.Combine(Path.GetTempPath(), "OfficeScrubC2R.Tests", Guid.NewGuid().ToString("N"));
+        var recentDir = Path.Combine(tempRoot, "RecentPlaces");
+        Directory.CreateDirectory(recentDir);
+        var wordLnk = Path.Combine(tempRoot, "Word.lnk");
+        var notepadLnk = Path.Combine(tempRoot, "Notepad.lnk");
+        var recentExcelLnk = Path.Combine(recentDir, "Excel.lnk");
+        File.WriteAllText(wordLnk, "lnk");
+        File.WriteAllText(notepadLnk, "lnk");
+        File.WriteAllText(recentExcelLnk, "lnk");
+
+        try
+        {
+            var unpinned = new List<string>();
+            var cleaner = new ShortcutCleaner(
+                deletePath: (path, step, action) =>
+                {
+                    File.Delete(path);
+                    return OperationResult.Completed(step, action, "File", path, "Deleted");
+                },
+                shortcutTargetResolver: path => path.EndsWith("Word.lnk") || path.EndsWith("Excel.lnk")
+                    ? @"C:\Program Files\Microsoft Office\root\Office16\WINWORD.EXE"
+                    : @"C:\Windows\System32\notepad.exe",
+                unpinAction: path => unpinned.Add(path));
+
+            var results = cleaner.CleanShortcuts(new[] { tempRoot }).ToList();
+
+            Assert.True(cleaner.RemovedAnyShortcuts);
+            Assert.Contains(wordLnk, unpinned);
+            Assert.False(File.Exists(wordLnk));
+            Assert.True(File.Exists(notepadLnk));
+            Assert.True(File.Exists(recentExcelLnk));
+            Assert.Single(results);
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot))
+            {
+                Directory.Delete(tempRoot, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
+    public void ShortcutCleaner_ClearTaskBandDeletesTaskBandValues()
+    {
+        var testKey = @"Software\OfficeScrubC2R\Tests\Taskband_" + Guid.NewGuid().ToString("N");
+        try
+        {
+            using (var key = Registry.CurrentUser.CreateSubKey(testKey))
+            {
+                key!.SetValue("Favorites", new byte[] { 1, 2, 3 });
+                key.SetValue("FavoritesResolve", new byte[] { 4, 5, 6 });
+            }
+
+            var cleaner = new ShortcutCleaner((p, s, a) => OperationResult.Skipped(s, a, "File", p, "skip"));
+            var results = cleaner.ClearTaskBand(Array.Empty<string>(), is64BitOperatingSystem: false, taskBandPath: testKey).ToList();
+
+            using (var key = Registry.CurrentUser.OpenSubKey(testKey))
+            {
+                Assert.NotNull(key);
+                Assert.Null(key!.GetValue("Favorites"));
+                Assert.Null(key.GetValue("FavoritesResolve"));
+            }
+
+            Assert.Equal(2, results.Count(item => item.Action == "ClearTaskBand" && item.Status == OperationStatus.Completed));
+        }
+        finally
+        {
+            Registry.CurrentUser.DeleteSubKeyTree(testKey, throwOnMissingSubKey: false);
+        }
+    }
+
+    [Fact]
+    public void UserProfileRegistryLoader_LoadsUnloadedProfileHivesAndUnloadsOnDispose()
+    {
+        var tempRoot = Path.Combine(Path.GetTempPath(), "OfficeScrubC2R.Tests", Guid.NewGuid().ToString("N"));
+        var unloadedProfile = Path.Combine(tempRoot, "OfflineUser");
+        Directory.CreateDirectory(unloadedProfile);
+        File.WriteAllText(Path.Combine(unloadedProfile, "NTUSER.DAT"), "hive");
+
+        try
+        {
+            var runner = new RecordingCommandRunner();
+            using (var loader = new UserProfileRegistryLoader(runner))
+            {
+                loader.LoadUnloadedUserHives(
+                    is64BitOperatingSystem: true,
+                    profilesOverride: new[]
+                    {
+                        ("S-1-5-21-1000-1000-1000-1001", tempRoot),
+                        ("S-1-5-21-1000-1000-1000-1002", unloadedProfile)
+                    },
+                    alreadyLoadedSidsOverride: new[] { "S-1-5-21-1000-1000-1000-1001" });
+
+                Assert.Contains("S-1-5-21-1000-1000-1000-1001", loader.ActiveUserHiveKeys);
+                Assert.Contains("OfficeScrubC2R_S-1-5-21-1000-1000-1000-1002", loader.ActiveUserHiveKeys);
+                Assert.Single(loader.MountedHiveKeys);
+                Assert.Contains(runner.Invocations, inv =>
+                    inv.FileName == "reg.exe" &&
+                    inv.Arguments.StartsWith("load \"HKU\\OfficeScrubC2R_S-1-5-21-1000-1000-1000-1002\""));
+            }
+
+            Assert.Contains(runner.Invocations, inv =>
+                inv.FileName == "reg.exe" &&
+                inv.Arguments == "unload \"HKU\\OfficeScrubC2R_S-1-5-21-1000-1000-1000-1002\"");
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot))
+            {
+                Directory.Delete(tempRoot, recursive: true);
+            }
+        }
+    }
+
     private sealed class RecordingCommandRunner : ICommandRunner
     {
         public List<CommandInvocation> Invocations { get; } = new List<CommandInvocation>();

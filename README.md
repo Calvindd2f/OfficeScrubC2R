@@ -145,11 +145,13 @@ During an elevated run, `CleanupExecutor` executes the following stages in order
 1. **Preflight** — Validates Administrator elevation (blocks with `OfficeScrubC2R.AdminRequired` if not elevated).
 2. **Processes** — Terminates running Office and Click-to-Run processes (e.g., `WINWORD`, `EXCEL`, `OfficeClickToRun`, `AppVShNotify`).
 3. **Scheduled tasks** — Removes Office Click-to-Run, telemetry, inventory, and subscription maintenance tasks.
-4. **Services** — Stops and deletes Click-to-Run services (`ClickToRunSvc`, `OfficeClickToRun`).
-5. **Registry** — Deletes C2R keys, shell extension approvals, CLSIDs, and Run values across explicit `RegistryView.Registry64` and `RegistryView.Registry32` views (no brittle `Wow6432Node` string rewriting).
-6. **Files** — Deletes detected and known Click-to-Run package directories, falling back to `MoveFileEx` (`MOVEFILE_DELAY_UNTIL_REBOOT`) when files are locked.
-7. **Licensing** — Clears current-user Office licensing caches unless `-KeepLicense` is specified.
-8. **Companion apps** — Removes local Microsoft Teams (AppX/MSIX, provisioned packages, classic machine-wide installer, per-profile remnants) and local Microsoft Copilot packages unless `-KeepTeams` or `-KeepCopilot` is specified. Cloud/tenant Microsoft 365 Copilot licenses and policies are never touched.
+4. **Services** — Stops and deletes Click-to-Run services (`ClickToRunSvc`, `OfficeClickToRun`, `OfficeSvc`).
+5. **Companion apps** — Removes local Microsoft Teams (AppX/MSIX, provisioned packages, classic machine-wide installer, per-profile remnants) and local Microsoft Copilot packages unless `-KeepTeams` or `-KeepCopilot` is specified. Cloud/tenant Microsoft 365 Copilot licenses and policies are never touched.
+6. **Multi-user registry (`LoadUsersReg`) & C2R registry** — Temporarily mounts unloaded local user `NTUSER.DAT` hives (and always unloads them afterward), then deletes C2R keys, per-user Office/Registration keys, shell extension approvals, CLSIDs, and scoped installer/Run values across explicit `RegistryView.Registry64` and `RegistryView.Registry32` views.
+7. **COM TypeLib (`RegWipeTypeLib`)** — Removes dangling Office COM TypeLib version registrations under `HKLM\SOFTWARE\Classes\TypeLib` whose referenced binaries no longer exist (preserving any registration whose target file is still present).
+8. **Files** — Deletes detected and known Click-to-Run package directories, falling back to `MoveFileEx` (`MOVEFILE_DELAY_UNTIL_REBOOT`) when files are locked.
+9. **Shortcuts & Taskband (`CleanShortcuts` / `UnPin` / `ClearTaskBand`)** — Unpins and removes orphaned Office shortcuts from Start Menu, Desktop, and User Pinned folders across user profiles, and clears `Explorer\Taskband` pin state when Office shortcuts are removed.
+10. **Licensing (`CleanOSPP` + multi-profile `ClearVNextLicCache`)** — Uninstalls Office SPP/OSPP product keys (`0ff1ce15-a989-479d-af46-f275c6370663`) and clears vNext licensing caches across all local user profiles unless `-KeepLicense` is specified.
 
 In real-world end-to-end testing on Windows 11 with Microsoft 365 Apps for enterprise installed (see [ISSUE8.log.md](ISSUE8.log.md)), full detection, preflight, and scrub completed in **~15.7 seconds**.
 
@@ -193,10 +195,10 @@ Build outputs are written to `artifacts/module/`, `artifacts/psgallery/OfficeScr
 
 ## Project status
 
-Version **3.0.0** is a working destructive milestone built on a clean binary architecture, but it is **not yet 100% parity** with every branch of Microsoft's original `OffScrubC2R.vbs`:
+Version **3.0.0** now covers the high-impact `OffScrubC2R.vbs` force-scrub pipeline on a clean binary architecture:
 
-- **Included today**: C2R product detection, elevation/preflight checks, process termination, scheduled task deletion, C2R service removal, explicit-view registry cleanup, folder deletion with reboot-delete fallback, current-user license cleanup, and local Teams/Copilot companion app cleanup.
-- **Still planned before broad enterprise rollout**: Office Deployment Tool (ODT) uninstall orchestration, full Windows Installer metadata & COM TypeLib cleanup branches, shell/taskband shortcut cleanup, multi-profile license cleanup, Authenticode-signed release artifacts, and an automated VM destructive test matrix with clean Office reinstall verification.
+- **Included today**: C2R product detection, elevation/preflight checks, process termination, scheduled task deletion, C2R service removal, multi-user registry hive loading/unloading and explicit-view registry cleanup, dangling COM TypeLib cleanup, folder deletion with reboot-delete fallback, Start Menu/Desktop/Taskbar shortcut unpinning and Taskband reset, OSPP/SPP product key removal and multi-profile vNext license cache cleanup, and local Teams/Copilot companion app cleanup.
+- **Remaining release hardening**: Authenticode-signed release artifacts, published checksums, and an automated VM destructive test matrix with clean Office reinstall verification.
 
 ---
 

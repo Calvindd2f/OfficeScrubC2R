@@ -2,7 +2,12 @@
 param(
     [switch]$Clean,
     [ValidateSet('Debug', 'Release')]
-    [string]$Configuration = 'Release'
+    [string]$Configuration = 'Release',
+    [switch]$Sign,
+    [string]$CertThumbprint,
+    [string]$TimestampServer = 'http://timestamp.digicert.com',
+    [string]$SignDescription = 'OfficeScrubC2R',
+    [string]$SignUrl = 'https://github.com/Calvindd2f/OfficeScrubC2R'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -49,6 +54,9 @@ if (-not (Test-Path -LiteralPath $projectPath -PathType Leaf)) {
 
 Write-Host "Building OfficeScrubC2R binary module ($Configuration)" -ForegroundColor Cyan
 dotnet build $projectPath -c $Configuration -nologo
+if ($LASTEXITCODE -ne 0) {
+    throw "dotnet build failed with exit code $LASTEXITCODE."
+}
 
 if (-not (Test-Path -LiteralPath (Join-Path $buildOutput 'OfficeScrubC2R.dll') -PathType Leaf)) {
     throw "Expected binary module was not created: $(Join-Path $buildOutput 'OfficeScrubC2R.dll')"
@@ -65,6 +73,74 @@ foreach ($file in @('OfficeScrubC2R.psd1', 'OfficeScrubC2R.psm1', 'LICENSE', 'RE
     if (Test-Path -LiteralPath $source -PathType Leaf) {
         Copy-Item -LiteralPath $source -Destination $moduleRoot -Force
     }
+}
+
+if ($Sign) {
+    Write-Host 'Signing OfficeScrubC2R binaries and PowerShell scripts' -ForegroundColor Cyan
+
+    $signToolCmd = Get-Command -Name 'signtool.exe' -ErrorAction SilentlyContinue
+    $signToolPath = if ($signToolCmd) {
+        $signToolCmd.Source
+    }
+    else {
+        Get-ChildItem -Path 'C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe' -ErrorAction SilentlyContinue |
+            Sort-Object FullName -Descending |
+            Select-Object -First 1 -ExpandProperty FullName
+    }
+
+    if (-not $signToolPath) {
+        throw 'signtool.exe was not found on PATH or in Windows Kits 10. Install the Windows SDK Signing Tools to use -Sign.'
+    }
+
+    $dllTargets = @(
+        (Join-Path $moduleLib 'OfficeScrubC2R.Core.dll'),
+        (Join-Path $moduleLib 'OfficeScrubC2R.dll')
+    )
+
+    $signArgs = @('sign', '/fd', 'SHA256', '/tr', $TimestampServer, '/td', 'SHA256', '/d', $SignDescription, '/du', $SignUrl)
+    if (-not [string]::IsNullOrWhiteSpace($CertThumbprint)) {
+        $signArgs += @('/sha1', $CertThumbprint.Trim())
+    }
+    else {
+        $signArgs += '/a'
+    }
+    $signArgs += $dllTargets
+
+    & $signToolPath @signArgs
+    if ($LASTEXITCODE -ne 0) {
+        throw "signtool sign failed with exit code $LASTEXITCODE."
+    }
+
+    $cert = if (-not [string]::IsNullOrWhiteSpace($CertThumbprint)) {
+        $normalizedThumbprint = $CertThumbprint.Trim()
+        Get-ChildItem -Path 'Cert:\CurrentUser\My', 'Cert:\LocalMachine\My' -CodeSigningCert -ErrorAction SilentlyContinue |
+            Where-Object { $_.Thumbprint -eq $normalizedThumbprint } |
+            Select-Object -First 1
+    }
+    else {
+        Get-ChildItem -Path 'Cert:\CurrentUser\My', 'Cert:\LocalMachine\My' -CodeSigningCert -ErrorAction SilentlyContinue |
+            Where-Object { $_.NotAfter -gt (Get-Date) } |
+            Sort-Object NotAfter -Descending |
+            Select-Object -First 1
+    }
+
+    if (-not $cert) {
+        throw 'No matching code-signing certificate was found in Cert:\CurrentUser\My or Cert:\LocalMachine\My.'
+    }
+
+    $scriptTargets = @(
+        (Join-Path $moduleRoot 'OfficeScrubC2R.psd1'),
+        (Join-Path $moduleRoot 'OfficeScrubC2R.psm1')
+    )
+
+    foreach ($scriptFile in $scriptTargets) {
+        $signature = Set-AuthenticodeSignature -FilePath $scriptFile -Certificate $cert -HashAlgorithm SHA256 -TimestampServer $TimestampServer
+        if ($signature.Status -ne 'Valid') {
+            throw "Failed to sign '$scriptFile': $($signature.Status) ($($signature.StatusMessage))"
+        }
+    }
+
+    Write-Host 'Signed binaries and PowerShell module scripts successfully.' -ForegroundColor Green
 }
 
 New-Item -ItemType Directory -Force -Path $galleryModuleRoot | Out-Null

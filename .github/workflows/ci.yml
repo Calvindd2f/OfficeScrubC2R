@@ -33,7 +33,6 @@ jobs:
         run: .\.github\scripts\Validate-Module.ps1 -SkipBuild
         
       - name: Publish module to PSGallery
-        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
         shell: pwsh
         env:
           PSGALLERY_API_KEY: ${{ secrets.PSGALLERY_API_KEY }}

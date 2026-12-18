@@ -47,8 +47,15 @@ namespace OfficeScrubC2R
                 "Registry",
                 "RemoveClickToRunRegistry",
                 "RegistryKeySet",
-                @"HKLM/HKCU Office ClickToRun keys",
-                "Remove Office Click-to-Run registry keys through explicit 32-bit and 64-bit registry views."));
+                @"HKLM/HKCU/HKU Office ClickToRun keys",
+                "Remove Office Click-to-Run registry keys across HKLM, HKCU, and all local user profiles through explicit 32-bit and 64-bit registry views."));
+
+            plan.PlannedOperations.Add(OperationResult.WouldRun(
+                "TypeLib",
+                "CleanOfficeTypeLibs",
+                "RegistryKeySet",
+                @"HKLM\SOFTWARE\Classes\TypeLib",
+                "Remove dangling Office COM TypeLib registrations whose target binaries no longer exist."));
 
             plan.PlannedOperations.Add(OperationResult.WouldRun(
                 "Files",
@@ -56,6 +63,13 @@ namespace OfficeScrubC2R
                 "DirectorySet",
                 "Detected Office package paths",
                 "Remove Office package files and schedule locked files for reboot deletion."));
+
+            plan.PlannedOperations.Add(OperationResult.WouldRun(
+                "Shortcuts",
+                "CleanOfficeShortcutsAndTaskBand",
+                "ShortcutSet",
+                "Start Menu, Desktop, Taskbar pins",
+                "Unpin and remove Office shortcuts across user profiles and clear Taskband pin state when Office shortcuts are removed."));
 
             plan.PlannedOperations.Add(keepLicense
                 ? OperationResult.Skipped(
@@ -68,8 +82,8 @@ namespace OfficeScrubC2R
                     "Licensing",
                     "RemoveOfficeLicensing",
                     "LicenseStore",
-                    "Office licensing data",
-                    "Remove Office licensing data."));
+                    "Office SPP/OSPP keys and multi-profile vNext license caches",
+                    "Uninstall Office SPP/OSPP product keys and clear vNext licensing caches across user profiles."));
 
             plan.PlannedOperations.Add(keepTeams && keepCopilot
                 ? OperationResult.Skipped(

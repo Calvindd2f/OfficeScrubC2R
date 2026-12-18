@@ -8,6 +8,14 @@ OfficeScrubC2R v3 builds a binary PowerShell module from the SDK-style projects 
 .\build.ps1 -Clean
 ```
 
+To Authenticode-sign the compiled module DLLs (`OfficeScrubC2R.Core.dll`, `OfficeScrubC2R.dll`) and PowerShell files (`OfficeScrubC2R.psd1`, `OfficeScrubC2R.psm1`) with an RFC 3161 timestamp before packaging and checksum generation:
+
+```powershell
+.\build.ps1 -Clean -Sign
+# Or pin a specific certificate, description, and URL:
+.\build.ps1 -Clean -Sign -CertThumbprint '<THUMBPRINT>' -SignDescription 'OfficeScrubC2R v3.0.0' -SignUrl 'https://app-support.com'
+```
+
 The build creates:
 
 ```text
