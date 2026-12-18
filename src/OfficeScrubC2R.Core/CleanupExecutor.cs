@@ -171,60 +171,114 @@ namespace OfficeScrubC2R
                 }
             }
 
-            var registryTargets = DiscoverRegistryCleanupTargets(request);
-            foreach (var diagnostic in registryTargets.Diagnostics)
+            using (var profileLoader = new UserProfileRegistryLoader(_commandRunner))
             {
-                yield return diagnostic;
-            }
-
-            foreach (var target in registryTargets.KeyTargets)
-            {
-                foreach (var result in DeleteRegistryKey(target, request.State.Is64BitOperatingSystem))
+                if (!request.SkipBuiltInTargets)
                 {
-                    yield return result;
+                    profileLoader.LoadUnloadedUserHives(request.State.Is64BitOperatingSystem);
+                    foreach (var op in profileLoader.Operations)
+                    {
+                        yield return op;
+                    }
                 }
-            }
 
-            foreach (var target in registryTargets.ValueTargets)
-            {
-                foreach (var result in DeleteRegistryValue(target, request.State.Is64BitOperatingSystem))
+                var registryTargets = DiscoverRegistryCleanupTargets(request, profileLoader.ActiveUserHiveKeys);
+                foreach (var diagnostic in registryTargets.Diagnostics)
                 {
-                    yield return result;
+                    yield return diagnostic;
                 }
-            }
 
-            if (!request.SkipBuiltInTargets)
-            {
-                foreach (var result in DeleteScopedRunValues(request.State.Is64BitOperatingSystem))
+                foreach (var target in registryTargets.KeyTargets)
                 {
-                    yield return result;
+                    foreach (var result in DeleteRegistryKey(target, request.State.Is64BitOperatingSystem))
+                    {
+                        yield return result;
+                    }
                 }
-            }
 
-            foreach (var path in BuildFileSystemTargets(request))
-            {
-                yield return DeleteFileSystemPath(path);
-            }
-
-            if (!request.KeepLicense)
-            {
-                foreach (var path in BuildLicenseTargets())
+                foreach (var target in registryTargets.ValueTargets)
                 {
-                    yield return DeleteFileSystemPath(path, "Licensing", "DeleteLicenseCache");
+                    foreach (var result in DeleteRegistryValue(target, request.State.Is64BitOperatingSystem))
+                    {
+                        yield return result;
+                    }
                 }
-            }
-            else
-            {
-                yield return OperationResult.Skipped(
-                    "Licensing",
-                    "DeleteLicenseCache",
-                    "DirectorySet",
-                    "Office licensing data",
-                    "License cleanup skipped because KeepLicense was requested.");
+
+                if (!request.SkipBuiltInTargets)
+                {
+                    foreach (var result in DeleteScopedRunValues(request.State.Is64BitOperatingSystem))
+                    {
+                        yield return result;
+                    }
+
+                    foreach (var result in new TypeLibCleaner().Clean(request.State.Is64BitOperatingSystem))
+                    {
+                        yield return result;
+                    }
+                }
+
+                foreach (var path in BuildFileSystemTargets(request))
+                {
+                    yield return DeleteFileSystemPath(path);
+                }
+
+                if (!request.SkipBuiltInTargets)
+                {
+                    var shortcutCleaner = new ShortcutCleaner(DeleteFileSystemPath);
+                    foreach (var result in shortcutCleaner.CleanShortcuts())
+                    {
+                        yield return result;
+                    }
+
+                    if (shortcutCleaner.RemovedAnyShortcuts)
+                    {
+                        foreach (var result in shortcutCleaner.ClearTaskBand(
+                            profileLoader.ActiveUserHiveKeys,
+                            request.State.Is64BitOperatingSystem))
+                        {
+                            yield return result;
+                        }
+                    }
+                }
+
+                if (!request.KeepLicense)
+                {
+                    if (!request.SkipBuiltInTargets)
+                    {
+                        var licensingCleaner = new LicensingCleaner(_commandRunner, DeleteFileSystemPath);
+                        foreach (var result in licensingCleaner.CleanAll())
+                        {
+                            yield return result;
+                        }
+                    }
+                    else
+                    {
+                        foreach (var path in BuildLicenseTargets())
+                        {
+                            yield return DeleteFileSystemPath(path, "Licensing", "DeleteLicenseCache");
+                        }
+                    }
+                }
+                else
+                {
+                    yield return OperationResult.Skipped(
+                        "Licensing",
+                        "DeleteLicenseCache",
+                        "DirectorySet",
+                        "Office licensing data",
+                        "License cleanup skipped because KeepLicense was requested.");
+                }
+
+                foreach (var unloadOp in profileLoader.UnloadMountedHives())
+                {
+                    yield return unloadOp;
+                }
             }
         }
 
-        private static RegistryCleanupTargets DiscoverRegistryCleanupTargets(ScrubExecutionRequest request)
+        private static RegistryCleanupTargets DiscoverRegistryCleanupTargets(
+            ScrubExecutionRequest request,
+            IEnumerable<string> activeUserHiveKeys)
         {
             var targets = new RegistryCleanupTargets();
 
@@ -233,6 +287,29 @@ namespace OfficeScrubC2R
                 foreach (var target in BuiltInRegistryTargets)
                 {
                     targets.KeyTargets.Add(target);
+                }
+
+                foreach (var userHiveKey in activeUserHiveKeys)
+                {
+                    if (string.IsNullOrWhiteSpace(userHiveKey))
+                    {
+                        continue;
+                    }
+
+                    foreach (var relativeKey in UserProfileRegistryLoader.PerUserOfficeRegistryKeys)
+                    {
+                        targets.KeyTargets.Add(new RegistryTarget(
+                            RegistryHive.Users,
+                            userHiveKey.Trim('\\') + @"\" + relativeKey));
+                    }
+
+                    foreach (var valueEntry in UserProfileRegistryLoader.PerUserOfficeRegistryValues)
+                    {
+                        targets.ValueTargets.Add(new RegistryValueTarget(
+                            RegistryHive.Users,
+                            userHiveKey.Trim('\\') + @"\" + valueEntry.SubKey,
+                            valueEntry.ValueName));
+                    }
                 }
 
                 foreach (var product in request.State.InstalledProducts.Where(product => product.RegistryHive.HasValue && !string.IsNullOrWhiteSpace(product.RegistryPath)))

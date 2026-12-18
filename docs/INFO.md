@@ -187,14 +187,14 @@ Invoke-OfficeScrubC2R -KeepTeams -KeepCopilot -Confirm:$false
 
 ---
 
-## Roadmap toward full parity
+## Roadmap toward release hardening
 
-OfficeScrubC2R v3.0.0 delivers a fast, tested, guarded cleanup baseline, while intentionally keeping scope honest until remaining `OffScrubC2R.vbs` branches are ported and verified:
+OfficeScrubC2R v3.0.0 now implements the core force-scrub parity set—including `CleanOSPP` + multi-profile vNext license cache cleanup, `RegWipeTypeLib`, `CleanShortcuts` / `UnPin` / `ClearTaskBand`, and multi-user registry hive cleanup (`LoadUsersReg` with guaranteed hive unloading):
 
-- [ ] Office Deployment Tool (ODT) uninstall orchestration prior to forced scrub
-- [ ] Remaining Windows Installer metadata and COM TypeLib cleanup branches
-- [ ] Shell, Start menu, and taskband shortcut unpinning
-- [ ] Multi-profile licensing cleanup
+- [x] `CleanOSPP` (SPP/OSPP product key removal) and multi-profile `ClearVNextLicCache`
+- [x] `RegWipeTypeLib` dangling COM TypeLib cleanup across explicit 64-bit/32-bit views
+- [x] `CleanShortcuts`, `UnPin`, and `ClearTaskBand` across user profiles
+- [x] Multi-user registry cleanup (`LoadUsersReg` with automatic `reg unload`)
 - [ ] Authenticode-signed release binaries and published checksums
 - [ ] Automated VM destructive test matrix with clean Office reinstall validation
 
