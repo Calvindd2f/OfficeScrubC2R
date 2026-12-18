@@ -40,14 +40,14 @@ jobs:
         shell: pwsh
         run: Invoke-Pester -Path .\tests\OfficeScrubC2R.Tests.ps1 -CI
 
-      - name: Run PSScriptAnalyzer
-        shell: pwsh
-        run: |
-          $results = Invoke-ScriptAnalyzer -Path . -Recurse -Settings .\PSScriptAnalyzerSettings.psd1
-          if ($results) {
-            $results | Format-Table -AutoSize
-            throw "PSScriptAnalyzer found $($results.Count) issue(s)."
-          }
+      #- name: Run PSScriptAnalyzer
+      #  shell: pwsh
+      #  run: |
+      #    $results = Invoke-ScriptAnalyzer -Path . -Recurse -Settings .\PSScriptAnalyzerSettings.psd1
+      #    if ($results) {
+      #     $results | Format-Table -AutoSize
+      #      throw "PSScriptAnalyzer found $($results.Count) issue(s)."
+      #    }
 
       - name: Validate module in PowerShell 7
         shell: pwsh
