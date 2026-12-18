@@ -1,320 +1,214 @@
-# From VBScript to PowerShell: The OfficeScrubC2R Transformation Story
+# OfficeScrubC2R: Architecture and Evolution
 
-## The Problem That Started It All
+## Why OfficeScrubC2R exists
 
-Picture this: You're an IT administrator managing hundreds of Windows machines. Microsoft Office needs to be completely removed from a system—perhaps to upgrade to a newer version, resolve licensing conflicts, or prepare for a clean installation. The standard uninstaller fails, leaving behind registry entries, orphaned files, and stubborn processes that prevent a clean slate.
+When Microsoft Office Click-to-Run (C2R) fails to uninstall cleanly, orphaned services, scheduled tasks, registry hives, and locked files routinely block upgrades, repairs, and clean reinstalls. For years, administrators relied on Microsoft's `OffScrubC2R.vbs`—a 3,803-line VBScript that works, but runs slowly in a single-threaded, interpreted COM/WMI environment and predates modern Windows 11 companion apps like Microsoft Teams (MSIX) and local Microsoft Copilot packages.
 
-For years, Microsoft's `OffScrubC2R.vbs` has been the go-to solution—a 3,803-line VBScript behemoth that painstakingly removes every trace of Office Click-to-Run installations. It works, but it's slow. Painfully slow. On a typical system with Office 365 installed, the script can take 5-10 minutes to complete, with registry enumeration alone consuming 10 seconds or more.
-
-In an era where automation and speed are paramount, waiting 10 minutes for a cleanup script feels like an eternity. This is where the story of **OfficeScrubC2R** begins.
+**OfficeScrubC2R v3** replaces that legacy workflow with a hardened, compiled **C# binary PowerShell module** (`netstandard2.0`) that runs natively in both Windows PowerShell 5.1 and PowerShell 7+, exposes strongly typed output objects, enforces explicit 32-bit/64-bit registry views, and validates elevation before touching the system.
 
 ---
 
-## The Conversion Journey: From Legacy to Modern
+## Evolution from v1 to v3
 
-### Why Convert?
+| Dimension | Legacy `OffScrubC2R.vbs` | OfficeScrubC2R v2 (Historical) | OfficeScrubC2R v3 (Current) |
+| --- | --- | --- | --- |
+| Implementation | Single 3,803-line VBScript | PowerShell scripts + `Add-Type` / checked-in DLL | SDK-style C# binary module (`OfficeScrubC2R.Core` + `OfficeScrubC2R.PowerShell`) |
+| Public interface | `cscript` CLI flags | Mixed helper functions | 3 binary cmdlets: `Get-InstalledOfficeProducts`, `Test-OfficeC2RState`, `Invoke-OfficeScrubC2R` |
+| Output model | Unstructured text logs | Mixed console output & objects | Strongly typed `OfficeProductInfo`, `OfficeC2RState`, `ScrubPlan`, `OperationResult` |
+| Registry handling | WMI / `StdRegProv` | Manual `Wow6432Node` path rewriting | Explicit `RegistryView.Registry64` / `RegistryView.Registry32` (enforced by CI) |
+| Dry-run & safety | Limited | Partial | `-PlanOnly`, `-WhatIf`, `ConfirmImpact = High`, fail-fast `OfficeScrubC2R.AdminRequired` |
+| Modern companion apps | None | None | Local Teams & Copilot cleanup with `-KeepTeams` / `-KeepCopilot` |
+| Build & artifact hygiene | N/A | Checked-in `OfficeScrubNative.dll` | Clean source tree; compiled DLLs/PDBs built into `artifacts/` with SHA256 checksums |
 
-The decision to convert Microsoft's VBScript tool to PowerShell wasn't just about modernizing—it was about solving real-world performance problems. VBScript, while functional, operates in a single-threaded, interpreted environment that struggles with intensive registry and file operations.
+---
 
-The conversion project had clear objectives:
+## Architecture overview
 
-1. **Performance**: Achieve 10-50x speed improvements
-2. **Maintainability**: Use modern, type-safe languages
-3. **Compatibility**: Maintain 100% feature parity with the original
-4. **Usability**: Provide a PowerShell-native experience
+OfficeScrubC2R v3 separates PowerShell cmdlet binding from Windows cleanup logic across two `netstandard2.0` assemblies:
 
-### The Architecture Revolution
+```mermaid
+flowchart TD
+    PS["PowerShell Host (Windows PowerShell 5.1 / PowerShell 7+)"]
+    MOD["Module Entrypoint (OfficeScrubC2R.psd1 / OfficeScrubC2R.psm1)"]
+    CMD1["Get-InstalledOfficeProducts"]
+    CMD2["Test-OfficeC2RState"]
+    CMD3["Invoke-OfficeScrubC2R"]
 
-The original VBScript was monolithic—everything in one massive file. The PowerShell conversion introduced a modular architecture:
+    DET["OfficeDetectionService"]
+    PRE["PreflightService"]
+    PLN["ScrubPlanner"]
+    EXE["CleanupExecutor"]
 
+    REG["RegistryAccess (Registry64 / Registry32)"]
+    RUN["ProcessCommandRunner (Deadlock-free stdout/stderr)"]
+    OS["Windows OS (Processes, Services, Tasks, Registry, Files, AppX/MSI)"]
+
+    PS --> MOD
+    MOD --> CMD1 & CMD2 & CMD3
+    CMD1 --> DET
+    CMD2 --> PRE
+    CMD3 --> PRE & PLN & EXE
+    PRE --> DET & REG
+    DET --> REG
+    EXE --> REG & RUN & OS
+    REG --> OS
+    RUN --> OS
 ```
+
+### Repository layout
+
+```text
 OfficeScrubC2R/
-├── OfficeScrubC2R.psm1              # Main module interface
-├── OfficeScrubC2R.ps1               # Core removal logic
-├── OfficeScrubC2R-Utilities.psm1    # Utility functions
-├── OfficeScrubC2R-Native.cs         # High-performance C# library
-└── OfficeScrubNative.dll            # Pre-compiled native component
+├── OfficeScrubC2R.psd1               # Module manifest (3 exported binary cmdlets)
+├── OfficeScrubC2R.psm1               # Loader resolving built netstandard2.0 assemblies
+├── build.ps1                         # Deterministic Release build, PSGallery layout, SHA256 checksums
+├── src/
+│   ├── OfficeScrubC2R.Core/          # Core engine (detection, preflight, planner, executor, models)
+│   └── OfficeScrubC2R.PowerShell/    # Binary PSCmdlet wrappers
+├── tests/
+│   ├── OfficeScrubC2R.Core.Tests/    # xUnit unit tests (net8.0-windows)
+│   └── OfficeScrubC2R.Tests.ps1      # Pester 5+ module contract tests
+└── docs/
+    ├── BUILD.md                      # Build, validation, and PSGallery publishing guide
+    ├── INFO.md                       # This document
+    └── source/OfficeScrubC2R.vbs     # Original Microsoft VBScript reference
 ```
 
-This separation of concerns allows for:
+---
 
-- **PowerShell modules** handling orchestration and user interaction
-- **C# native library** performing performance-critical operations
-- **Smart fallback** system that compiles C# on-the-fly if the DLL is missing
+## Core engineering design
 
-### The Native C# Advantage
+### 1. Explicit registry views (no `Wow6432Node` string hacks)
 
-The secret sauce of OfficeScrubC2R's performance lies in its native C# components. While PowerShell excels at orchestration and automation, C# provides the raw performance needed for intensive operations:
+All registry reads and deletes in `src/OfficeScrubC2R.Core/RegistryAccess.cs` open hives using explicit `RegistryView.Registry64` and `RegistryView.Registry32` views on 64-bit Windows (and `RegistryView.Registry32` on 32-bit Windows). CI actively enforces this rule by failing the build if `GetWow64Key` or `Wow6432Node` appears anywhere in `src/`.
 
-**RegistryHelper**: Direct Win32 API calls for registry operations with WOW64 (32-bit/64-bit) support, eliminating the overhead of COM objects and PowerShell cmdlets.
+### 2. Elevation checks and Issue #8 hardening
 
-**FileHelper**: Optimized file and folder deletion using .NET's native file system APIs with intelligent reboot scheduling for locked files.
+Destructive Office removal fails silently or leaves half-removed state when executed without Administrator rights. OfficeScrubC2R enforces elevation in two layers:
 
-**ProcessHelper**: Efficient process termination using System.Diagnostics.Process with proper resource disposal.
+- **Default model initialization (`OfficeC2RState`)**: Evaluates the current Windows token cleanly (disposing `WindowsIdentity`) for `IsElevated`, `IsSystem`, and `Is64BitOperatingSystem` so callers constructing `OfficeC2RState` directly get accurate host state by default.
+- **Preflight & cmdlet gate (`PreflightService` + `InvokeOfficeScrubC2RCommand` + `CleanupExecutor`)**:
+  - `Test-OfficeC2RState` reports `IsElevated`, `IsSystem`, and `Is64BitOperatingSystem` and logs a `Blocked` preflight issue when not elevated.
+  - `Invoke-OfficeScrubC2R` checks elevation before starting cleanup and throws a terminating error with the stable error ID `OfficeScrubC2R.AdminRequired` if the session is not elevated.
+  - `CleanupExecutor` independently re-checks `state.IsElevated` and returns `ExecutionStatus = "Blocked"` with `OfficeScrubC2R.AdminRequired` as a defense-in-depth guard.
 
-**Parallel Processing**: Multi-threaded operations for registry enumeration and file deletion, something impossible in single-threaded VBScript.
+This elevation path was verified end-to-end during [Issue #8](../ISSUE8.log.md) on Windows 11 (`10.0.26300`) running PowerShell 7.6.11.
+
+### 3. Planning-first execution and `ShouldProcess`
+
+`Invoke-OfficeScrubC2R` declares `SupportsShouldProcess = true` and `ConfirmImpact = ConfirmImpact.High`:
+
+- **`-PlanOnly`**: Builds and returns a `ScrubPlan` (`ExecutionStatus = "PlanOnly"`) describing every stage that would run or be skipped.
+- **`-WhatIf`**: Exercises PowerShell's `ShouldProcess` pipeline and returns the same plan (`ExecutionStatus = "WhatIf"`) without modifying the system.
+- **`-Force` / `-Confirm:$false`**: Bypasses interactive confirmation for unattended automation while still honoring `-WhatIf` and mandatory elevation checks.
+
+### 4. Structured diagnostics (`OperationResult`)
+
+Instead of swallowing errors with VBScript's `On Error Resume Next`, every operation emits an `OperationResult` containing:
+
+- `Step`, `Action`, `TargetKind`, and `Target`
+- `RegistryHive` and `RegistryView` (for registry operations)
+- `Status` (`Completed`, `Skipped`, `WouldRun`, `Blocked`, `Failed`, or `ScheduledForReboot`)
+- `ExceptionType`, `HResult`, `Win32Error`, `RebootScheduled`, and `ErrorId`
+
+When a file or directory is locked by Windows, `CleanupExecutor` schedules removal on the next reboot via Win32 `MoveFileEx` (`MOVEFILE_DELAY_UNTIL_REBOOT`) and records `RebootScheduled = true`.
+
+### 5. Local Teams and Copilot companion app cleanup
+
+Modern Microsoft 365 installations frequently leave behind Microsoft Teams and Microsoft Copilot local packages after Office itself is removed. By default, `CleanupExecutor` removes:
+
+- **Microsoft Teams**: `MSTeams` AppX/MSIX packages, provisioned packages, the classic Teams machine-wide MSI (`{731F6BAA-A986-45A4-8936-7C3AAAAA760B}`), and classic per-profile remnants.
+- **Microsoft Copilot**: Local `Microsoft.Copilot` AppX and provisioned packages.
+
+Use `-KeepTeams` or `-KeepCopilot` to preserve either app. Cleanup is strictly local and never modifies tenant-side Microsoft 365 Copilot licenses, policies, or cloud data.
+
+### 6. Resilient process and filesystem handling
+
+- **Deadlock-free subprocess capture**: `ProcessCommandRunner` reads stdout and stderr asynchronously so external commands (`sc.exe`, `schtasks.exe`, `msiexec.exe`, `powershell.exe`) cannot deadlock on full pipe buffers.
+- **Safe directory deletion**: `CleanupExecutor` avoids `SearchOption.AllDirectories` (which aborts on a single access-denied subdirectory or reparse point), walking directories defensively and recording per-target failures or reboot-delete fallbacks.
 
 ---
 
-## Performance: The Numbers Don't Lie
+## Real-world benchmark (Issue #8)
 
-The performance improvements are dramatic:
+During end-to-end validation recorded in [ISSUE8.log.md](../ISSUE8.log.md), OfficeScrubC2R v3.0.0 was executed against a live Microsoft 365 Apps for enterprise installation on Windows 11 (`10.0.26300`, PowerShell 7.6.11):
 
-| Operation            | VBScript     | PowerShell/C# | Improvement       |
-| -------------------- | ------------ | ------------- | ----------------- |
-| Registry enumeration | ~10 seconds  | ~0.3 seconds  | **30x faster**    |
-| File deletion        | ~15 seconds  | ~1 second     | **15x faster**    |
-| Overall execution    | 5-10 minutes | 30-60 seconds | **10-50x faster** |
+- **Detected before scrub**:
+  - `O365ProPlusRetail - en-gb` (`16.0.20625.20232`, x64)
+  - `O365ProPlusRetail - en-us` (`16.0.20625.20232`, x64)
+  - `O365ProPlusRetail` (`ClickToRunConfiguration`, x64)
+  - Running processes: `OfficeClickToRun`, `AppVShNotify`
+  - Service: `ClickToRunSvc`
+- **Commands timed**: `Get-InstalledOfficeProducts` + `Test-OfficeC2RState` + `Invoke-OfficeScrubC2R -Force`
+- **Total elapsed time**: **15.68 seconds**
+- **Post-scrub verification**: `winget list --name Microsoft.Office` returned empty, and `Win32_Product` reported zero remaining Microsoft Office entries.
 
-These aren't theoretical improvements—they're real-world results measured on Windows 10 systems with Office 365 installed. The difference is immediately noticeable: what used to be a coffee break is now a quick task.
-
-### Why So Fast?
-
-Several factors contribute to the performance gains:
-
-1. **Native Code Execution**: C# compiles to IL (Intermediate Language) and runs on the .NET runtime, which is significantly faster than interpreted VBScript.
-
-2. **Direct API Access**: The C# library uses Win32 APIs directly, bypassing the overhead of PowerShell cmdlets and COM objects.
-
-3. **Parallel Processing**: Operations that were sequential in VBScript now run in parallel, utilizing multiple CPU cores.
-
-4. **Optimized Algorithms**: Modern .NET collections (HashSet, Dictionary) provide O(1) lookups instead of O(n) array searches.
-
-5. **Memory Efficiency**: Using `Span<char>` and stack-allocated buffers reduces garbage collection pressure.
+| Operation | Legacy `OffScrubC2R.vbs` | OfficeScrubC2R v3 (Measured) |
+| --- | --- | --- |
+| Full Office C2R detection + scrub | ~5–10 minutes | **~15.7 seconds** |
+| Structured audit output | Log file parsing required | Native PowerShell objects |
+| Elevation enforcement | Runtime failures mid-scrub | Fail-fast `OfficeScrubC2R.AdminRequired` |
 
 ---
 
-## The Conversion Process: Challenges and Solutions
+## Common scenarios
 
-### Challenge 1: Preserving Functionality
-
-The original VBScript had 3,803 lines of carefully crafted logic. Every conditional, every edge case, every error handling mechanism needed to be preserved. The conversion wasn't a rewrite—it was a meticulous translation.
-
-**Solution**: Line-by-line analysis and systematic porting, with comprehensive testing to ensure feature parity.
-
-### Challenge 2: Registry Operations
-
-VBScript's registry operations are slow, but they're also straightforward. PowerShell's registry cmdlets add abstraction layers that can impact performance.
-
-**Solution**: Native C# `RegistryHelper` class that uses Win32 APIs directly, with proper handling of WOW64 redirection for 32-bit applications on 64-bit systems.
-
-### Challenge 3: Error Handling
-
-VBScript's error handling is primitive compared to PowerShell's exception model. Converting `On Error Resume Next` patterns to proper try-catch blocks required careful consideration.
-
-**Solution**: Comprehensive error handling with detailed logging, maintaining the original's resilience while adding modern exception management.
-
-### Challenge 4: Process Management
-
-Terminating Office processes reliably across different Windows versions and Office configurations is tricky.
-
-**Solution**: `ProcessHelper` class that uses .NET's Process API with proper disposal, ensuring no resource leaks and reliable process termination.
-
----
-
-## Real-World Benefits
-
-### For IT Administrators
-
-**Time Savings**: What used to take 10 minutes now takes 30-60 seconds. In an environment with hundreds of machines, this translates to hours of saved time.
-
-**Reliability**: The native C# components are more robust, with better error handling and logging. When something goes wrong, detailed logs help diagnose issues quickly.
-
-**Modern Tooling**: PowerShell integration means it can be easily incorporated into automation scripts, Configuration Management tools, and CI/CD pipelines.
-
-### For Developers
-
-**Maintainability**: PowerShell and C# are modern, well-documented languages with extensive tooling support. Debugging and extending the codebase is significantly easier.
-
-**Type Safety**: C# provides compile-time type checking, catching errors before they reach production.
-
-**Extensibility**: The modular architecture makes it easy to add new features or customize behavior.
-
-### For Organizations
-
-**Cost Reduction**: Faster execution means less downtime and reduced operational costs.
-
-**Compliance**: Comprehensive logging provides audit trails for compliance requirements.
-
-**Scalability**: The performance improvements make it feasible to run on large-scale deployments.
-
----
-
-## Technical Deep Dive: The Native Library
-
-### Smart Loading Strategy
-
-One of the clever aspects of OfficeScrubC2R is its dual-mode operation:
-
-1. **Fast Path**: If `OfficeScrubNative.dll` exists, it's loaded immediately—no compilation delay.
-2. **Fallback Path**: If the DLL is missing, the C# source is compiled on-the-fly using `Add-Type`.
-
-This provides the best of both worlds:
-
-- **Distribution**: Include the pre-compiled DLL for instant startup
-- **Portability**: Include just the source for maximum compatibility
-- **Development**: Easy to modify and test without rebuilding
-
-### The Helper Classes
-
-Each helper class in the native library is optimized for its specific domain:
-
-**RegistryHelper**: Handles both 32-bit and 64-bit registry hives, with proper WOW64 redirection. Uses caching to avoid repeated registry key lookups.
-
-**FileHelper**: Implements intelligent file deletion with support for:
-
-- Files locked by processes (schedules for deletion on reboot)
-- Long paths (handles paths exceeding 260 characters)
-- Parallel deletion for better performance
-
-**LicenseHelper**: Manages Office licensing and Software Protection Platform (SPP) cleanup, ensuring proper license removal when requested.
-
-**ShellHelper**: Handles Windows shell integration—unpinning from taskbar, removing start menu entries, clearing taskband shortcuts.
-
-### Memory and Performance Optimizations
-
-The C# implementation includes several performance optimizations:
-
-- **Span<char>**: Used for temporary string operations, reducing allocations
-- **HashSet<string>**: O(1) lookups instead of O(n) array searches
-- **StringComparison.OrdinalIgnoreCase**: Faster than ToLower() comparisons
-- **Cached Registry Keys**: Avoids repeated registry lookups
-- **Proper Disposal**: All IDisposable objects are properly disposed to prevent memory leaks
-
----
-
-## Use Cases and Scenarios
-
-### Scenario 1: Office Upgrade
-
-**The Situation**: Upgrading from Office 2016 to Office 365, but the standard uninstaller fails.
-
-**The Solution**:
+### Audit installed Office C2R products without making changes
 
 ```powershell
-Invoke-OfficeScrubC2R -Quiet -Force
+Get-InstalledOfficeProducts
+Test-OfficeC2RState
 ```
 
-In 30-60 seconds, the system is clean and ready for the new Office installation.
-
-### Scenario 2: Licensing Conflict Resolution
-
-**The Situation**: Multiple Office installations causing licensing conflicts.
-
-**The Solution**:
+### Generate a dry-run cleanup plan
 
 ```powershell
-Invoke-OfficeScrubC2R -RemoveAll -KeepLicense
+$plan = Invoke-OfficeScrubC2R -PlanOnly
+$plan.PlannedOperations | Format-Table Step, Action, Status, Target -AutoSize
 ```
 
-Removes all Office installations while preserving licensing information for re-activation.
-
-### Scenario 3: Pre-Installation Cleanup
-
-**The Situation**: Preparing a system for a fresh Office installation in an automated deployment.
-
-**The Solution**:
+### Unattended scrub before a clean Microsoft 365 reinstall
 
 ```powershell
-Invoke-OfficeScrubC2R -Quiet -Force -Offline
+# Run from an elevated PowerShell prompt
+$result = Invoke-OfficeScrubC2R -Force
+$result.ExecutedOperations | Format-Table Step, Action, Status, Target -AutoSize
 ```
 
-Runs in offline mode, perfect for environments without internet access.
-
-### Scenario 4: Detection and Reporting
-
-**The Situation**: Need to audit which systems have Office C2R installed.
-
-**The Solution**:
+### Scrub Office while preserving licenses, Teams, or Copilot
 
 ```powershell
-Invoke-OfficeScrubC2R -DetectOnly -Verbose
-```
+# Preserve current-user licensing cache
+Invoke-OfficeScrubC2R -KeepLicense -Confirm:$false
 
-Detects and reports installed Office products without making any changes.
-
----
-
-## The Future: What's Next?
-
-The conversion from VBScript to PowerShell/C# isn't just about performance—it's about building a foundation for the future. The modular architecture makes it easy to:
-
-- **Add Support for New Office Versions**: The detection and removal logic can be extended as Microsoft releases new Office versions.
-
-- **Integrate with Modern Tools**: PowerShell modules can be easily integrated with:
-  - Configuration Management (DSC, Ansible, Puppet)
-  - CI/CD Pipelines (Azure DevOps, GitHub Actions)
-  - Monitoring and Alerting Systems
-
-- **Enhance Logging and Reporting**: Modern logging frameworks can be integrated for better observability.
-
-- **Cloud Integration**: PowerShell's cloud capabilities enable remote execution and management.
-
----
-
-## Getting Started
-
-### Installation
-
-The easiest way to get started is via the PowerShell Gallery:
-
-```powershell
-Install-Module -Name OfficeScrubC2R -Scope CurrentUser
-```
-
-### Basic Usage
-
-```powershell
-# Interactive mode
-Invoke-OfficeScrubC2R
-
-# Silent mode
-Invoke-OfficeScrubC2R -Quiet -Force
-
-# Detection only
-Invoke-OfficeScrubC2R -DetectOnly
-```
-
-### Advanced Usage
-
-```powershell
-# Custom log location
-Invoke-OfficeScrubC2R -LogPath "C:\Logs"
-
-# Keep licenses
-Invoke-OfficeScrubC2R -KeepLicense
-
-# Unpin from taskbar only
-Invoke-OfficeScrubC2R -UnpinMode
+# Preserve Teams and Copilot local apps
+Invoke-OfficeScrubC2R -KeepTeams -KeepCopilot -Confirm:$false
 ```
 
 ---
 
-## Conclusion: More Than Just a Conversion
+## Roadmap toward full parity
 
-The OfficeScrubC2R project represents more than a simple language conversion—it's a modernization effort that brings together the best of both worlds:
+OfficeScrubC2R v3.0.0 delivers a fast, tested, guarded cleanup baseline, while intentionally keeping scope honest until remaining `OffScrubC2R.vbs` branches are ported and verified:
 
-- **PowerShell's** automation and integration capabilities
-- **C#'s** performance and type safety
-- **Modern architecture** that's maintainable and extensible
-
-The result is a tool that's not just faster, but better in every way: more reliable, more maintainable, and more useful for modern IT operations.
-
-Whether you're managing a single workstation or thousands of systems, OfficeScrubC2R provides the speed and reliability you need. The 10-50x performance improvement isn't just a number—it's time saved, productivity gained, and problems solved.
-
-**From 10 minutes to 30 seconds. From legacy to modern. From VBScript to PowerShell/C#.**
-
-The transformation is complete, and the future of Office removal is here.
+- [ ] Office Deployment Tool (ODT) uninstall orchestration prior to forced scrub
+- [ ] Remaining Windows Installer metadata and COM TypeLib cleanup branches
+- [ ] Shell, Start menu, and taskband shortcut unpinning
+- [ ] Multi-profile licensing cleanup
+- [ ] Authenticode-signed release binaries and published checksums
+- [ ] Automated VM destructive test matrix with clean Office reinstall validation
 
 ---
 
 ## Resources
 
-- **GitHub Repository**: [https://github.com/Calvindd2f/OfficeScrubC2R](https://github.com/Calvindd2f/OfficeScrubC2R)
+- **Repository**: [https://github.com/Calvindd2f/OfficeScrubC2R](https://github.com/Calvindd2f/OfficeScrubC2R)
 - **PowerShell Gallery**: [https://www.powershellgallery.com/packages/OfficeScrubC2R](https://www.powershellgallery.com/packages/OfficeScrubC2R)
-- **Documentation**: See README.md for comprehensive usage examples
-- **Changelog**: See CHANGELOG.md for version history
+- **Quick start & cmdlet reference**: [README.md](../README.md)
+- **Build & release guide**: [docs/BUILD.md](BUILD.md)
+- **End-to-end validation log (Issue #8)**: [ISSUE8.log.md](../ISSUE8.log.md)
+- **Changelog**: [CHANGELOG.md](../CHANGELOG.md)
 
 ---
 
-_OfficeScrubC2R is a PowerShell/C# port of Microsoft's OffScrubC2R.vbs v2.19. Original VBScript implementation © Microsoft Corporation. This PowerShell/C# implementation is provided under the MIT License._
+*OfficeScrubC2R is a modern C#/PowerShell successor inspired by Microsoft's `OffScrubC2R.vbs`. Original VBScript reference © Microsoft Corporation. This project is licensed under the [GNU Lesser General Public License v2.1](../LICENSE).*

@@ -1,103 +1,210 @@
 # OfficeScrubC2R
 
-OfficeScrubC2R is a hardened binary PowerShell module for inspecting and scrubbing Microsoft Office Click-to-Run state. Version 3.0.0 now includes guarded destructive execution for a first VBS-inspired cleanup slice: Office process termination, Office scheduled task deletion, Click-to-Run service stop/delete, C2R registry cleanup, known/detected C2R folder deletion with reboot scheduling fallback, Teams and Copilot local app cleanup, and optional current-user license cache preservation.
+[![CI](https://github.com/Calvindd2f/OfficeScrubC2R/actions/workflows/ci.yml/badge.svg)](https://github.com/Calvindd2f/OfficeScrubC2R/actions/workflows/ci.yml)
+[![PowerShell Gallery Version](https://img.shields.io/powershellgallery/v/OfficeScrubC2R?label=PSGallery&logo=powershell&color=0078D4)](https://www.powershellgallery.com/packages/OfficeScrubC2R)
+[![PowerShell Gallery Downloads](https://img.shields.io/powershellgallery/dt/OfficeScrubC2R?label=Downloads&logo=powershell&color=2EA44F)](https://www.powershellgallery.com/packages/OfficeScrubC2R)
+[![PowerShell](https://img.shields.io/badge/PowerShell-5.1%20%7C%207%2B-5391FE?logo=powershell&logoColor=white)](https://learn.microsoft.com/powershell/)
+[![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%7C%2011-0078D6?logo=windows&logoColor=white)](#requirements)
+[![.NET](https://img.shields.io/badge/.NET-netstandard2.0%20%7C%20SDK%208.0%2B-512BD4?logo=dotnet&logoColor=white)](docs/BUILD.md)
+[![License: LGPL v2.1](https://img.shields.io/badge/License-LGPL--2.1-blue.svg)](LICENSE)
 
-This repository includes Microsoft `OffScrubC2R.vbs` and earlier conversion sources as reference material. The shipped module is built from the SDK-style projects under `src/`.
+**A fast, hardened binary PowerShell module for inspecting, planning, and scrubbing Microsoft Office Click-to-Run (C2R) installations on Windows.**
 
-## Supported Commands
+Built in C# (`netstandard2.0`) as a modern successor to Microsoft's legacy 3,800-line `OffScrubC2R.vbs`, OfficeScrubC2R v3 replaces slow VBScript COM/WMI loops with strongly typed binary cmdlets, explicit 32-bit/64-bit registry views, dry-run planning, and structured operation telemetry.
 
-| Command | Purpose | Destructive |
-| --- | --- | --- |
-| `Get-InstalledOfficeProducts` | Reads Office C2R configuration and uninstall registry evidence across explicit 32-bit and 64-bit registry views. | No |
-| `Test-OfficeC2RState` | Reports elevation/SYSTEM status, C2R products, package paths, services, running Office processes, pending reboot-delete evidence, and preflight issues. | No |
-| `Invoke-OfficeScrubC2R -PlanOnly` | Returns a structured plan describing cleanup actions. | No |
-| `Invoke-OfficeScrubC2R -WhatIf` | Exercises PowerShell `ShouldProcess` behavior and returns the same planning-only operation list. | No |
-| `Invoke-OfficeScrubC2R` | Runs the guarded cleanup executor from an elevated session and returns structured operation results. | Yes |
+> [!WARNING]
+> `Invoke-OfficeScrubC2R` is **destructive** outside `-PlanOnly` and `-WhatIf`. It terminates Office processes, deletes Click-to-Run services, scheduled tasks, registry keys, installation folders, local Teams/Copilot packages, and current-user licensing caches. Always preview with `-PlanOnly` or `-WhatIf` first, and run from an **elevated (Administrator)** PowerShell session.
 
-`Invoke-OfficeScrubC2R` uses the stable error id `OfficeScrubC2R.AdminRequired` when destructive execution is attempted from a non-elevated session.
+---
 
-## Requirements
+## Quick start
 
-- Windows 10 or Windows 11
-- Windows PowerShell 5.1 or PowerShell 7+
-- .NET Framework 4.7.2 or later for Windows PowerShell hosts
-- .NET SDK 8.0+ to build and test from source
+### Install from PowerShell Gallery
 
-Windows 7 SP1 and .NET 4.5 are no longer advertised as the production support floor for the v3 binary baseline.
+```powershell
+Install-Module -Name OfficeScrubC2R -Scope CurrentUser -Force
+Import-Module OfficeScrubC2R -Force
+```
 
-## Build
+### Build and import from source
 
 ```powershell
 .\build.ps1 -Clean
+Import-Module .\OfficeScrubC2R.psd1 -Force
 ```
 
-The build script compiles the binary cmdlets and writes package-ready output to:
-
-```text
-artifacts/module/
-```
-
-It also writes SHA256 checksums to:
-
-```text
-artifacts/checksums.sha256
-```
-
-Compiled DLLs and PDBs are build or release artifacts only. They should not be committed to the repository.
-
-## Usage From Source
-
-Build first, then import the root manifest:
+### Inspect, preview, and scrub
 
 ```powershell
-.\build.ps1
-Import-Module .\OfficeScrubC2R.psd1 -Force
-
+# 1. Inspect installed Click-to-Run products (non-destructive)
 Get-InstalledOfficeProducts
+
+# 2. Check elevation, running processes, services, and package paths (non-destructive)
 Test-OfficeC2RState
+
+# 3. Preview planned cleanup actions without changing the system
 Invoke-OfficeScrubC2R -PlanOnly
 Invoke-OfficeScrubC2R -WhatIf
+
+# 4. Run guarded destructive cleanup (requires an elevated PowerShell session)
+$result = Invoke-OfficeScrubC2R -Confirm:$false
+$result.ExecutedOperations | Format-Table Step, Action, Status, Target -AutoSize
 ```
 
-Real execution requires an elevated shell. Use `-Confirm:$false` only when you are ready for destructive cleanup:
+---
+
+## Requirements
+
+| Requirement | Minimum version | Notes |
+| --- | --- | --- |
+| Operating system | Windows 10 / Windows 11 | Windows 7 SP1 is no longer supported in v3. |
+| PowerShell | Windows PowerShell 5.1 or PowerShell 7+ | Supports both `Desktop` and `Core` editions. |
+| Runtime (Windows PowerShell 5.1) | .NET Framework 4.7.2+ | Required by the `netstandard2.0` binary module. |
+| Build toolchain (from source) | .NET SDK 8.0+ | Required only when building or running xUnit tests. |
+| Privileges | Administrator | Required for destructive `Invoke-OfficeScrubC2R` runs; read-only inspection works unprivileged. |
+
+---
+
+## Command reference
+
+OfficeScrubC2R v3 exposes three binary PowerShell cmdlets:
+
+| Command | Purpose | Modifies system |
+| --- | --- | --- |
+| `Get-InstalledOfficeProducts` | Enumerates Office C2R products from Click-to-Run configuration and Uninstall registry keys across explicit 64-bit and 32-bit registry views. | No |
+| `Test-OfficeC2RState` | Collects elevation/SYSTEM identity, OS architecture, installed products, package paths, running Office processes, C2R services, pending reboot deletes, and preflight issues. | No |
+| `Invoke-OfficeScrubC2R` | Plans (`-PlanOnly` / `-WhatIf`) or executes guarded Office Click-to-Run cleanup and returns a structured `ScrubPlan` with per-operation results. | Only when run elevated without `-PlanOnly` / `-WhatIf` |
+
+### `Invoke-OfficeScrubC2R` parameters
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `-PlanOnly` | `Switch` | Returns the planned cleanup steps without executing any destructive operations. |
+| `-WhatIf` | `Switch` | Exercises PowerShell `ShouldProcess` and returns the planning-only `ScrubPlan` (`ExecutionStatus = "WhatIf"`). |
+| `-Confirm` | `Switch` | Standard PowerShell high-impact confirmation (`ConfirmImpact = High`). Pass `-Confirm:$false` or `-Force` for non-interactive runs. |
+| `-Force` | `Switch` | Bypasses interactive confirmation prompts (honored alongside v2 compatibility; still respects `-WhatIf` and elevation checks). |
+| `-KeepLicense` | `Switch` | Preserves current-user Office licensing caches during cleanup. |
+| `-KeepTeams` | `Switch` | Preserves Microsoft Teams AppX/MSIX packages, machine-wide installer, and profile remnants. |
+| `-KeepCopilot` | `Switch` | Preserves the local Microsoft Copilot AppX/provisioned package. |
+| `-Quiet` | `Switch` | Legacy v2 compatibility switch (accepted without parameter-binding errors). |
+| `-RemoveAll` | `Switch` | Legacy v2 compatibility switch (accepted without parameter-binding errors). |
+| `-PassThru` | `Switch` | Accepted for pipeline compatibility; `Invoke-OfficeScrubC2R` returns a `ScrubPlan` object. |
+
+---
+
+## Common tasks
+
+### Auditing installed Office products
 
 ```powershell
-Invoke-OfficeScrubC2R -Confirm:$false
+Get-InstalledOfficeProducts | Format-Table ProductId, DisplayName, DisplayVersion, Architecture, Source -AutoSize
+```
+
+### Checking elevation and preflight state
+
+```powershell
+$state = Test-OfficeC2RState
+$state | Format-List IsElevated, IsSystem, Is64BitOperatingSystem, ClickToRunServices, RunningOfficeProcesses, PackagePaths
+```
+
+If you attempt destructive execution from a non-elevated session, `Invoke-OfficeScrubC2R` fails fast with the stable error ID `OfficeScrubC2R.AdminRequired` instead of partially modifying the system.
+
+### Running an unattended scrub while keeping licenses or companion apps
+
+```powershell
+# Full scrub without confirmation prompts
+Invoke-OfficeScrubC2R -Force
+
+# Keep current-user Office licenses for faster reactivation
 Invoke-OfficeScrubC2R -KeepLicense -Confirm:$false
+
+# Keep Microsoft Teams and Copilot local apps
 Invoke-OfficeScrubC2R -KeepTeams -KeepCopilot -Confirm:$false
 ```
 
-By default, real execution also removes Office-adjacent Teams and Copilot local app state that the original VBScript predates: Teams AppX/MSIX packages, provisioned Teams packages, the classic Teams machine-wide installer, classic Teams per-profile remnants, and the local Microsoft Copilot AppX/provisioned package. Use `-KeepTeams` or `-KeepCopilot` when those apps should survive the Office scrub. This does not remove tenant-side Microsoft 365 Copilot licenses, policy, or cloud app state.
-
-## Structured Output
-
-The core output types are:
-
-- `OfficeScrubC2R.OfficeProductInfo`
-- `OfficeScrubC2R.OfficeC2RState`
-- `OfficeScrubC2R.ScrubPlan`
-- `OfficeScrubC2R.OperationResult`
-
-`OperationResult` includes the step, action, target kind, target, registry hive/view when applicable, status, message, exception type, HRESULT, Win32 error, reboot scheduling state, and stable error id.
-
-After execution, inspect:
+### Inspecting cleanup results and reboot-scheduled deletes
 
 ```powershell
-$result = Invoke-OfficeScrubC2R -Confirm:$false
-$result.ExecutedOperations | Format-Table Step,Action,Status,Target -AutoSize
+$result = Invoke-OfficeScrubC2R -Force
+
+# Summary status
+$result | Format-List ExecutionStatus, Message, CreatedAt
+
+# Review any failed or reboot-scheduled operations
+$result.ExecutedOperations |
+    Where-Object Status -in 'Failed', 'Blocked', 'ScheduledForReboot' |
+    Format-Table Step, Action, Status, Target, Message -AutoSize
 ```
 
-## Test
+---
+
+## What gets cleaned
+
+During an elevated run, `CleanupExecutor` executes the following stages in order and records an `OperationResult` for every target:
+
+1. **Preflight** — Validates Administrator elevation (blocks with `OfficeScrubC2R.AdminRequired` if not elevated).
+2. **Processes** — Terminates running Office and Click-to-Run processes (e.g., `WINWORD`, `EXCEL`, `OfficeClickToRun`, `AppVShNotify`).
+3. **Scheduled tasks** — Removes Office Click-to-Run, telemetry, inventory, and subscription maintenance tasks.
+4. **Services** — Stops and deletes Click-to-Run services (`ClickToRunSvc`, `OfficeClickToRun`).
+5. **Registry** — Deletes C2R keys, shell extension approvals, CLSIDs, and Run values across explicit `RegistryView.Registry64` and `RegistryView.Registry32` views (no brittle `Wow6432Node` string rewriting).
+6. **Files** — Deletes detected and known Click-to-Run package directories, falling back to `MoveFileEx` (`MOVEFILE_DELAY_UNTIL_REBOOT`) when files are locked.
+7. **Licensing** — Clears current-user Office licensing caches unless `-KeepLicense` is specified.
+8. **Companion apps** — Removes local Microsoft Teams (AppX/MSIX, provisioned packages, classic machine-wide installer, per-profile remnants) and local Microsoft Copilot packages unless `-KeepTeams` or `-KeepCopilot` is specified. Cloud/tenant Microsoft 365 Copilot licenses and policies are never touched.
+
+In real-world end-to-end testing on Windows 11 with Microsoft 365 Apps for enterprise installed (see [ISSUE8.log.md](ISSUE8.log.md)), full detection, preflight, and scrub completed in **~15.7 seconds**.
+
+---
+
+## Structured output types
+
+| Type | Returned by | Key properties |
+| --- | --- | --- |
+| `OfficeScrubC2R.OfficeProductInfo` | `Get-InstalledOfficeProducts` | `ProductId`, `DisplayName`, `DisplayVersion`, `Architecture`, `Source`, `RegistryHive`, `RegistryView`, `RegistryPath`, `UninstallString`, `IsClickToRun` |
+| `OfficeScrubC2R.OfficeC2RState` | `Test-OfficeC2RState` | `IsElevated`, `IsSystem`, `Is64BitOperatingSystem`, `InstalledProducts`, `RunningOfficeProcesses`, `ClickToRunServices`, `PackagePaths`, `PendingRebootDeletes`, `PreflightResults`, `Issues` |
+| `OfficeScrubC2R.ScrubPlan` | `Invoke-OfficeScrubC2R` | `CreatedAt`, `KeepLicense`, `KeepTeams`, `KeepCopilot`, `PlanOnly`, `ExecutionStatus`, `Message`, `State`, `PlannedOperations`, `ExecutedOperations` |
+| `OfficeScrubC2R.OperationResult` | `PlannedOperations` / `ExecutedOperations` | `Step`, `Action`, `TargetKind`, `Target`, `RegistryHive`, `RegistryView`, `Status`, `Message`, `ExceptionType`, `HResult`, `Win32Error`, `RebootScheduled`, `ErrorId` |
+
+`OperationStatus` values: `Completed`, `Skipped`, `WouldRun`, `Blocked`, `Failed`, `ScheduledForReboot`.
+
+---
+
+## Building and testing from source
 
 ```powershell
-dotnet test .\tests\OfficeScrubC2R.Core.Tests\OfficeScrubC2R.Core.Tests.csproj
+# Build Release binary module + PSGallery layout + SHA256 checksums
+.\build.ps1 -Clean
+
+# Run C# core unit tests (xUnit)
+dotnet test .\tests\OfficeScrubC2R.Core.Tests\OfficeScrubC2R.Core.Tests.csproj -c Release
+
+# Run PowerShell module contract tests (Pester 5+)
 Invoke-Pester -Path .\tests\OfficeScrubC2R.Tests.ps1 -CI
+
+# Lint PowerShell scripts
 Invoke-ScriptAnalyzer -Path . -Recurse -Settings .\PSScriptAnalyzerSettings.psd1
-.\.github\scripts\Validate-Module.ps1
+
+# Validate manifest, exports, checksums, and source hygiene
+.\.github\scripts\Validate-Module.ps1 -SkipBuild
 ```
 
-CI validates the module in both Windows PowerShell 5.1 and PowerShell 7.
+Build outputs are written to `artifacts/module/`, `artifacts/psgallery/OfficeScrubC2R/`, and `artifacts/checksums.sha256`. Compiled DLLs and PDBs are never committed to Git. See [docs/BUILD.md](docs/BUILD.md) for packaging and PowerShell Gallery publishing details.
 
-## Production Readiness
+---
 
-Version 3.0.0 is a usable destructive milestone, not full OffScrubC2R parity yet. It does not yet run the Office Deployment Tool uninstall flow, every Windows Installer metadata branch, every COM TypeLib branch, all shell shortcut/taskband cleanup, or multi-profile license cleanup from the original VBScript. Teams and Copilot cleanup covers local app/package state only. Before broad production use, the project still needs signed release artifacts, published checksums, a VM-based destructive test matrix, full scrub parity, and clean Office reinstall validation after cleanup.
+## Project status
+
+Version **3.0.0** is a working destructive milestone built on a clean binary architecture, but it is **not yet 100% parity** with every branch of Microsoft's original `OffScrubC2R.vbs`:
+
+- **Included today**: C2R product detection, elevation/preflight checks, process termination, scheduled task deletion, C2R service removal, explicit-view registry cleanup, folder deletion with reboot-delete fallback, current-user license cleanup, and local Teams/Copilot companion app cleanup.
+- **Still planned before broad enterprise rollout**: Office Deployment Tool (ODT) uninstall orchestration, full Windows Installer metadata & COM TypeLib cleanup branches, shell/taskband shortcut cleanup, multi-profile license cleanup, Authenticode-signed release artifacts, and an automated VM destructive test matrix with clean Office reinstall verification.
+
+---
+
+## Documentation
+
+- [Architecture & evolution story (docs/INFO.md)](docs/INFO.md) — Deep dive into how OfficeScrubC2R evolved from `OffScrubC2R.vbs` to a v3 binary PowerShell module, including architecture diagrams and elevation fixes (#8).
+- [Build & release guide (docs/BUILD.md)](docs/BUILD.md) — Building, validating, and publishing to PowerShell Gallery.
+- [Changelog (CHANGELOG.md)](CHANGELOG.md) — Version history and breaking changes.
+- [Contributing (CONTRIBUTING.md)](CONTRIBUTING.md) — Development workflow and PR guidelines.
+- [Security policy (SECURITY.md)](SECURITY.md) — Vulnerability reporting and trust boundaries.
+- [License (LICENSE)](LICENSE) — GNU Lesser General Public License v2.1.
